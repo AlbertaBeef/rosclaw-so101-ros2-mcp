@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "rosclaw-so101": {
+      "command": "bash",
+      "args": [
+        "-c",
+        "source /opt/ros/humble/setup.bash && python src/so101_mcp_server.py"
+      ],
+      "transportType": "stdio",
+      "description": "SO-101 Robotic Arm ROS2 MCP Server"
+    }
+  }
+}

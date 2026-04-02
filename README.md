@@ -24,7 +24,7 @@ LLM Agent  ──MCP──►  rosclaw-so101-ros2-mcp  ──ROS2──►  leki
 ## Installation
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 pip install -e .
 ```
 
@@ -41,7 +41,7 @@ ros2 run lekiwi_hw_interface lekiwi_motor_bridge --ros-args \
 ## Run as MCP Server
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 python src/so101_mcp_server.py
 ```
 

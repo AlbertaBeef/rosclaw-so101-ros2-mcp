@@ -227,6 +227,66 @@ class SO101ROS2Bridge(Node):
         """Get current robot state."""
         return self._current_state
 
+    def get_current_positions(self) -> Dict[str, float]:
+        """Get current joint positions as a dict, or HOME if no state yet."""
+        state = self._current_state
+        if state and state.joint_names:
+            return dict(zip(state.joint_names, state.joint_positions))
+        return dict(self.HOME_POSITION)
+
+    @staticmethod
+    def _interpolate_positions(
+        start: Dict[str, float],
+        end: Dict[str, float],
+        num_points: int,
+    ) -> list[Dict[str, float]]:
+        """Linearly interpolate between start and end joint positions."""
+        trajectory = []
+        for i in range(num_points):
+            t = i / (num_points - 1) if num_points > 1 else 1.0
+            point = {}
+            for name in end:
+                s = start.get(name, 0.0)
+                e = end[name]
+                point[name] = s + t * (e - s)
+            trajectory.append(point)
+        return trajectory
+
+    async def publish_arm_trajectory(
+        self,
+        target_positions: Dict[str, float],
+        duration: float = 2.0,
+        rate_hz: float = 50.0,
+    ) -> bool:
+        """
+        Smoothly move arm from current position to target by publishing
+        interpolated waypoints at the given rate.
+
+        Args:
+            target_positions: Target joint positions {name: radians}
+            duration: Time to reach target (seconds)
+            rate_hz: Waypoint publish rate (Hz)
+
+        Returns:
+            True if trajectory was published successfully.
+        """
+        current = self.get_current_positions()
+
+        # Build full target: current positions with overrides
+        full_target = dict(current)
+        full_target.update(target_positions)
+
+        num_points = max(2, int(duration * rate_hz))
+        trajectory = self._interpolate_positions(current, full_target, num_points)
+
+        interval = 1.0 / rate_hz
+        for waypoint in trajectory:
+            if not self.publish_joint_command(waypoint):
+                return False
+            await asyncio.sleep(interval)
+
+        return True
+
     # ---- Digital Twin Firewall integration ----
 
     def init_firewall(self, model_path: Optional[str] = None) -> bool:
@@ -392,14 +452,20 @@ async def disconnect_so101() -> str:
 
 
 @mcp.tool()
-async def move_arm_to_home() -> str:
+async def move_arm_to_home(speed: float = 1.0) -> str:
     """
     Move SO-101 arm to home position (all joints at zero).
 
     This is the safest starting position with the arm upright.
+
+    Args:
+        speed: Movement speed scale (0.1 to 1.0)
     """
     if _bridge is None:
         return "Error: Not connected to SO-101"
+
+    if not (0.1 <= speed <= 1.0):
+        return "Error: Speed must be between 0.1 and 1.0"
 
     valid, msg = _bridge.validate_joint_positions(SO101ROS2Bridge.HOME_POSITION)
     if not valid:
@@ -409,9 +475,12 @@ async def move_arm_to_home() -> str:
     if not safe:
         return fw_msg
 
-    success = _bridge.publish_joint_command(SO101ROS2Bridge.HOME_POSITION)
+    duration = 2.0 / speed
+    success = await _bridge.publish_arm_trajectory(
+        SO101ROS2Bridge.HOME_POSITION, duration=duration
+    )
     if success:
-        return "Moving to home position"
+        return "Moved to home position"
     return "Failed to send command"
 
 
@@ -439,22 +508,19 @@ async def move_arm_joint(joint_name: str, target_position: float, speed: float =
     if not (0.1 <= speed <= 1.0):
         return "Error: Speed must be between 0.1 and 1.0"
 
-    # Build full command from current state + target override
-    state = _bridge.get_current_state()
-    if state:
-        positions = dict(zip(state.joint_names, state.joint_positions))
-    else:
-        positions = dict(SO101ROS2Bridge.HOME_POSITION)
-
+    # Build full target from current state + target override
+    positions = _bridge.get_current_positions()
     positions[joint_name] = target_position
 
     safe, fw_msg = _bridge.validate_with_firewall(positions)
     if not safe:
         return fw_msg
 
-    success = _bridge.publish_joint_command(positions)
+    duration = 2.0 / speed
+    success = await _bridge.publish_arm_trajectory(
+        {joint_name: target_position}, duration=duration
+    )
     if success:
-        await asyncio.sleep(2.0 / speed)
         return f"Moved {joint_name} to {target_position:.3f} rad"
     return "Failed to send command"
 
@@ -483,9 +549,9 @@ async def move_arm_joints(positions: Dict[str, float], speed: float = 1.0) -> st
     if not safe:
         return fw_msg
 
-    success = _bridge.publish_joint_command(positions)
+    duration = 2.0 / speed
+    success = await _bridge.publish_arm_trajectory(positions, duration=duration)
     if success:
-        await asyncio.sleep(3.0 / speed)
         return f"Moved {len(positions)} joints"
     return "Failed to send command"
 

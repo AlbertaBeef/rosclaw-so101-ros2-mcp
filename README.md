@@ -80,7 +80,7 @@ python src/so101_mcp_server.py
 
 ## License
 
-MIT License
+Apache 2.0
 
 ## Part of ROSClaw
 
